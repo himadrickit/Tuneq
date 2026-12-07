@@ -55,11 +55,26 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
     val importMessage: StateFlow<String?> = _importMessage.asStateFlow()
 
     init {
+        active = this
+        // ViewModel owns the EffectSession from now on
+        runCatching {
+            com.tuneq.app.service.PresetActionReceiver.releaseFallback()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             effects.attach()
             _capability.value = effects.capability()
             push()
         }
+        // Sync notification once prefs are loaded
+        runCatching {
+            com.tuneq.app.service.EqForegroundService.refresh(getApplication())
+        }
+    }
+
+    override fun onCleared() {
+        if (active === this) active = null
+        effects.release()
+        super.onCleared()
     }
 
     fun setEnabled(enabled: Boolean) = updateConfig { it.copy(eq = it.eq.copy(enabled = enabled)) }
@@ -191,6 +206,10 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         _config.update(transform)
         persistConfig()
         push()
+        // Keep notification title/preset actions in sync (cheap prefs read in service)
+        runCatching {
+            com.tuneq.app.service.EqForegroundService.refresh(getApplication())
+        }
     }
 
     private fun updateExtras(transform: (ExtraEffects) -> ExtraEffects) {
@@ -229,15 +248,32 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString(KEY_PRESETS, raw).apply()
     }
 
-    override fun onCleared() {
-        effects.release()
-        super.onCleared()
-    }
-
     companion object {
         private const val KEY_CONFIG = "config"
         private const val KEY_PRESETS = "presets"
         private const val KEY_THEME = "themeMode"
         private const val KEY_AMOLED = "amoled"
+
+        @Volatile
+        private var active: TuneqViewModel? = null
+
+        /**
+         * Called by [com.tuneq.app.service.PresetActionReceiver] when a
+         * notification preset button is tapped. Returns true if a live
+         * ViewModel accepted the config (it owns the EffectSession).
+         */
+        fun applyExternalConfig(config: EngineConfig): Boolean {
+            val vm = active ?: return false
+            // Bounce to main — StateFlow updates from receiver thread
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                vm._config.value = config
+                vm._bandCount.value = config.eq.bandCount
+                vm.push()
+                runCatching {
+                    com.tuneq.app.service.EqForegroundService.refresh(vm.getApplication())
+                }
+            }
+            return true
+        }
     }
 }

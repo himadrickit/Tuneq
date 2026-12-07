@@ -2,6 +2,7 @@ package com.tuneq.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -56,6 +57,9 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val notifLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -64,6 +68,14 @@ class MainActivity : ComponentActivity() {
         ) {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+        // Keep-alive notification with preset actions
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, "android.permission.POST_NOTIFICATIONS")
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch("android.permission.POST_NOTIFICATIONS")
+        }
+        com.tuneq.app.service.EqForegroundService.start(this)
         setContent {
             val vm: TuneqViewModel = viewModel()
             val themeMode by vm.themeMode.collectAsState()
