@@ -142,6 +142,12 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         _importMessage.value = message
     }
 
+    /** JSON dump of every preset (builtin + custom) for file export. */
+    fun exportPresetsJson(): String = kotlinx.serialization.json.Json.encodeToString(
+        kotlinx.serialization.builtins.ListSerializer(Preset.serializer()),
+        _presets.value,
+    )
+
     /** Factory defaults: flat EQ, default extras/compressor, keep custom presets. */
     fun resetAll() {
         updateConfig { EngineConfig() }

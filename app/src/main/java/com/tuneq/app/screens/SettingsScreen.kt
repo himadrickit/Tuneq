@@ -1,5 +1,6 @@
 package com.tuneq.app.screens
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,11 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -42,24 +40,18 @@ import com.tuneq.app.TuneqViewModel
 import com.tuneq.app.ui.components.noRippleClickable
 
 /**
- * Settings — theme, preset import, necessary EQ options, effect capabilities, about.
+ * Settings — Available group (top), theme, import/export, preset repos, EQ, about.
+ * No back button: bottom pill tabs navigate away.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: TuneqViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: TuneqViewModel) {
     val config by vm.config.collectAsState()
     val cap by vm.capability.collectAsState()
     val themeMode by vm.themeMode.collectAsState()
     val amoled by vm.amoled.collectAsState()
     val importMessage by vm.importMessage.collectAsState()
     val context = LocalContext.current
-
-    val systemDark = isSystemInDarkTheme()
-    val showAmoled = when (themeMode) {
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-        ThemeMode.DYNAMIC -> systemDark
-    }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -76,19 +68,25 @@ fun SettingsScreen(vm: TuneqViewModel, onBack: () -> Unit) {
         }
     }
 
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val json = vm.exportPresetsJson()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            } ?: error("Could not open output")
+            vm.reportImportError("Exported ${vm.presets.value.size} presets")
+        }.onFailure { e ->
+            vm.reportImportError(e.message ?: "Export failed")
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(stringResource(R.string.settings)) },
-            navigationIcon = {
-                Box(
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .noRippleClickable(onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            },
+            // No navigationIcon — bottom tabs leave this screen
         )
 
         Column(
@@ -97,6 +95,30 @@ fun SettingsScreen(vm: TuneqViewModel, onBack: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 24.dp),
         ) {
+            // ── Available — darker blob card, at the top ──────────
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = "Available",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                CapabilityLine("Equalizer", cap?.eq)
+                CapabilityLine("Bass boost", cap?.bass)
+                CapabilityLine("Virtualizer", cap?.virtualizer)
+                CapabilityLine("Loudness", cap?.loudness)
+            }
+
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+
             // ── Theme ────────────────────────────────────────────
             SectionTitle("Theme")
             Row(
@@ -115,14 +137,12 @@ fun SettingsScreen(vm: TuneqViewModel, onBack: () -> Unit) {
                     vm.setThemeMode(ThemeMode.DYNAMIC)
                 }
             }
-            if (showAmoled) {
+            // AMOLED monochrome — only available in explicit Dark mode
+            if (themeMode == ThemeMode.DARK) {
                 SettingToggle(
-                    title = "AMOLED",
-                    subtitle = "Pure black & white (saves battery)",
-                    checked = amoled && when (themeMode) {
-                        ThemeMode.LIGHT -> false
-                        else -> true
-                    },
+                    title = "AMOLED Black",
+                    subtitle = "Monochrome — pure black & white",
+                    checked = amoled,
                     onCheckedChange = { vm.setAmoled(it) },
                 )
             }
@@ -137,17 +157,37 @@ fun SettingsScreen(vm: TuneqViewModel, onBack: () -> Unit) {
             ) {
                 importLauncher.launch(arrayOf("*/*"))
             }
+            ActionRow(
+                title = "Export all presets",
+                subtitle = "Save every preset (built-in + custom) as JSON",
+            ) {
+                exportLauncher.launch("tuneq-presets.json")
+            }
             importMessage?.let { msg ->
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (msg.startsWith("Imported")) {
+                    color = if (msg.startsWith("Imported") || msg.startsWith("Exported")) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.error
                     },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
+            }
+
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+
+            // ── Top 5 preset repos (open in browser) ─────────────
+            SectionTitle("Preset repos")
+            PresetRepos.forEach { repo ->
+                ActionRow(title = repo.first, subtitle = repo.second) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(repo.second)),
+                        )
+                    }
+                }
             }
 
             HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -183,15 +223,6 @@ fun SettingsScreen(vm: TuneqViewModel, onBack: () -> Unit) {
 
             HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
-            // ── Effect engine ────────────────────────────────────
-            SectionTitle("Effect engine")
-            CapabilityLine("Equalizer", cap?.eq)
-            CapabilityLine("Bass boost", cap?.bass)
-            CapabilityLine("Virtualizer", cap?.virtualizer)
-            CapabilityLine("Loudness", cap?.loudness)
-
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-
             // ── About ────────────────────────────────────────────
             Text(
                 text = stringResource(R.string.about),
@@ -208,6 +239,15 @@ fun SettingsScreen(vm: TuneqViewModel, onBack: () -> Unit) {
         }
     }
 }
+
+/** Top community preset sources — open in the default browser. */
+private val PresetRepos = listOf(
+    "AutoEQ" to "https://github.com/jaakkopasanen/AutoEq",
+    "Poweramp AutoEQ presets" to "https://github.com/YouHateMyFlow/PowerampEqualizer-AutoEq-presets",
+    "Poweramp EQ forum" to "https://forum.powerampapp.com/forum/7-equalizer-app/",
+    "squig.link (measurements)" to "https://squig.link",
+    "r/oratory1990" to "https://www.reddit.com/r/oratory1990/",
+)
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -288,10 +328,10 @@ private fun CapabilityLine(label: String, ok: Boolean?) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, modifier = Modifier.weight(1f))
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Text(
             text = when (ok) {
                 true -> "Available"

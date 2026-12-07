@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +58,7 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
     val bandCount by vm.bandCount.collectAsState()
     val presets by vm.presets.collectAsState()
     var menuOpen by remember { mutableStateOf(false) }
+    var presetQuery by remember { mutableStateOf("") }
     val currentName = presets.firstOrNull { it.id == config.presetId }?.name ?: "Custom"
 
     Column(Modifier.fillMaxSize()) {
@@ -167,7 +169,7 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         HorizontalDivider(Modifier.padding(horizontal = 16.dp))
 
-        // Preset dropdown — Poweramp-style selector, no infinite scroll
+        // Preset dropdown — Poweramp-style: search + name + curve visual
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -183,21 +185,83 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                     Text(currentName, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    presets.forEach { p ->
-                        DropdownMenuItem(
-                            text = { Text(p.name) },
-                            onClick = {
-                                vm.applyPreset(p)
-                                menuOpen = false
-                            },
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                    modifier = Modifier
+                        .width(300.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    // Search
+                    androidx.compose.material3.OutlinedTextField(
+                        value = presetQuery,
+                        onValueChange = { presetQuery = it },
+                        placeholder = { Text("Search presets") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
+                    val filtered = presets.filter {
+                        presetQuery.isBlank() || it.name.contains(presetQuery, ignoreCase = true)
+                    }
+                    if (filtered.isEmpty()) {
+                        Text(
+                            text = "No matches",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         )
                     }
-                    HorizontalDivider()
+                    filtered.forEach { p ->
+                        val selected = config.presetId == p.id
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .noRippleClickable {
+                                    vm.applyPreset(p)
+                                    menuOpen = false
+                                    presetQuery = ""
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = p.name,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                if (selected) {
+                                    Text(
+                                        "✓",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                            // Visual: mini response curve for this preset
+                            EqCurve(
+                                state = p.state,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp),
+                            )
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     DropdownMenuItem(
-                        text = { Text("Save current…") },
+                        text = { Text("Save current…", color = MaterialTheme.colorScheme.primary) },
                         onClick = {
                             menuOpen = false
+                            presetQuery = ""
                             vm.saveCustomPreset("Custom ${presets.count { !it.builtin } + 1}")
                         },
                     )

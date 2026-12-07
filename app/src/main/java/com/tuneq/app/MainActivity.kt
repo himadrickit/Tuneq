@@ -76,7 +76,8 @@ class MainActivity : ComponentActivity() {
             TuneqTheme(
                 darkTheme = dark,
                 dynamicColor = themeMode == ThemeMode.DYNAMIC,
-                amoled = amoled && dark,
+                // AMOLED monochrome only when the explicit Dark mode is active
+                amoled = amoled && themeMode == ThemeMode.DARK,
             ) {
                 TuneqApp(vm)
             }
@@ -130,8 +131,11 @@ private fun TuneqApp(vm: TuneqViewModel) {
                             label = tab.label,
                             selected = current == tab.route,
                             onClick = {
+                                // Always jump to the tab page — clears Settings if it's open
                                 nav.navigate(tab.route) {
-                                    popUpTo(nav.graph.startDestinationId) { saveState = true }
+                                    popUpTo(nav.graph.startDestinationId) {
+                                        saveState = true
+                                    }
                                     launchSingleTop = true
                                     restoreState = true
                                 }
@@ -178,7 +182,8 @@ private fun TuneqApp(vm: TuneqViewModel) {
                 CompressorScreen(vm, onOpenSettings = { nav.navigate("settings") })
             }
             composable("settings") {
-                SettingsScreen(vm, onBack = { nav.popBackStack() })
+                // No back button — bottom pill tabs leave this screen
+                SettingsScreen(vm)
             }
         }
     }
