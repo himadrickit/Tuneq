@@ -25,6 +25,10 @@ No paywall, no accounts, no telemetry. Local presets only.
 - Export Presets
 - Preset Repos
 
+## Features (D4)
+
+- Background Servicing with notification
+
 ## Develop 
 ### Nix
 
