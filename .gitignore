@@ -1,0 +1,11 @@
+.env
+*.jks
+*.keystore
+local.properties
+.gradle/
+build/
+*/build/
+.idea/
+*.iml
+captures/
+.DS_Store

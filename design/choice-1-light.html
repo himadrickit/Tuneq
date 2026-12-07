@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Tuneq — Choice 1 · Soft Light</title>
+<style>
+  :root{
+    --bg:#f4f4f6;--card:#ffffff;--ink:#1a1a1e;--mut:#8a8a93;
+    --line:#e6e6ea;--acc:#5b5bd6;--acc2:#34c759;--track:#ececf0;
+    --shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.06);
+    --r:16px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+  body{background:var(--bg);color:var(--ink);min-height:100vh;display:flex;justify-content:center}
+  .phone{width:min(420px,100%);background:var(--bg);padding:16px 16px 88px;position:relative}
+
+  .label{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:18px 4px 10px;font-weight:600}
+
+  /* faders */
+  .faders{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+  .faders::-webkit-scrollbar{display:none}
+  .fader{flex:0 0 52px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .fader.pre{flex-basis:64px;background:var(--card);border-radius:20px;padding:12px 6px;box-shadow:var(--shadow)}
+  .db{font-size:11px;font-weight:600;color:var(--acc);font-variant-numeric:tabular-nums;min-height:14px}
+  .db.z{color:var(--mut)}
+  .slot{position:relative;width:28px;height:200px;border-radius:14px;background:var(--track);cursor:pointer}
+  .fill{position:absolute;left:0;right:0;border-radius:14px;background:linear-gradient(180deg,#7c7cf0,var(--acc));}
+  .knob{position:absolute;left:50%;width:36px;height:36px;margin-left:-18px;margin-top:-18px;border-radius:50%;
+    background:#fff;border:3px solid var(--acc);box-shadow:0 2px 8px rgba(91,91,214,.35);
+    display:flex;align-items:center;justify-content:center}
+  .knob::after{content:"";width:12px;height:3px;border-radius:2px;background:var(--acc)}
+  .hz{font-size:11px;font-weight:600;color:var(--ink)}
+  .hz small{display:block;font-weight:500;color:var(--mut);font-size:10px}
+
+  /* curve */
+  .curve{margin-top:14px;background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:14px 12px;height:110px}
+  .curve svg{width:100%;height:100%;display:block}
+
+  /* source chip */
+  .chip{display:flex;align-items:center;gap:8px;justify-content:center;margin:14px auto 0;
+    background:var(--card);border:1px solid var(--line);border-radius:999px;padding:8px 16px;
+    width:fit-content;font-size:13px;font-weight:600;box-shadow:var(--shadow)}
+  .chip .dot{width:8px;height:8px;border-radius:50%;background:var(--acc2)}
+
+  /* mode row */
+  .modes{display:flex;gap:10px;margin-top:16px;align-items:center}
+  .mode{flex:1;text-align:center;padding:12px 8px;border-radius:14px;background:var(--card);
+    border:1px solid var(--line);font-size:13px;font-weight:600;box-shadow:var(--shadow);cursor:pointer}
+  .mode.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .mode.ghost{flex:0 0 48px;font-size:18px}
+
+  /* knobs */
+  .knobs{display:flex;gap:16px;margin-top:18px}
+  .kcard{flex:1;background:var(--card);border-radius:20px;box-shadow:var(--shadow);padding:16px;display:flex;align-items:center;gap:14px}
+  .kmeta{font-size:12px;color:var(--mut);font-weight:600}
+  .kmeta b{display:block;font-size:20px;color:var(--ink);font-weight:700}
+  .dial{width:72px;height:72px;border-radius:50%;background:var(--track);position:relative;flex-shrink:0;
+    box-shadow:inset 0 2px 6px rgba(0,0,0,.06)}
+  .dial .arc{position:absolute;inset:0;border-radius:50%;
+    background:conic-gradient(from 135deg, var(--acc2) 0deg, var(--acc2) var(--a,90deg), transparent var(--a,90deg) 270deg, transparent 360deg);
+    -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));
+    mask:radial-gradient(farthest-side,transparent calc(100% - 7px),#000 calc(100% - 6px));}
+  .dial .ptr{position:absolute;left:50%;top:50%;width:3px;height:22px;margin-left:-1.5px;margin-top:-22px;
+    background:var(--ink);border-radius:2px;transform-origin:bottom center;transform:rotate(var(--r,40deg))}
+  .dial .cap{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border-radius:50%;background:var(--ink)}
+
+  /* bottom nav */
+  .nav{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(420px,100%);
+    background:rgba(255,255,255,.92);backdrop-filter:blur(12px);border-top:1px solid var(--line);
+    display:flex;justify-content:space-around;align-items:center;padding:10px 8px 14px}
+  .nav button{background:none;border:0;color:var(--mut);font-size:11px;font-weight:600;display:flex;
+    flex-direction:column;align-items:center;gap:4px;cursor:pointer;padding:6px 12px;border-radius:12px}
+  .nav button.on{color:var(--acc);background:#eef0ff}
+  .nav .ico{width:22px;height:22px;border-radius:6px;border:2px solid currentColor;position:relative}
+  .nav .ico.eq::before{content:"";position:absolute;left:3px;right:3px;top:50%;height:2px;background:currentColor;box-shadow:0 -5px currentColor,0 5px currentColor}
+  .nav .ico.pw{border-radius:50%;border-width:2.5px}
+  .nav .ico.pw::before{content:"";position:absolute;left:50%;top:20%;width:2px;height:35%;margin-left:-1px;background:currentColor}
+  .nav .ico.gl::before{content:"";position:absolute;inset:3px;background:
+    linear-gradient(currentColor,currentColor) 0 100%/3px 40% no-repeat,
+    linear-gradient(currentColor,currentColor) 50% 100%/3px 70% no-repeat,
+    linear-gradient(currentColor,currentColor) 100% 100%/3px 55% no-repeat}
+  .nav .ico.st::before{content:"⚙";position:absolute;inset:0;display:grid;place-items:center;font-size:14px;border:0}
+  .hint{position:fixed;top:12px;left:50%;transform:translateX(-50%);font-size:11px;color:var(--mut);
+    background:var(--card);padding:6px 12px;border-radius:999px;box-shadow:var(--shadow);z-index:9}
+</style>
+</head>
+<body>
+<div class="hint">Choice 1 · Soft Light — minimal, airy, iOS-like</div>
+<div class="phone">
+
+  <div class="label">Preamp &amp; bands</div>
+  <div class="faders" id="faders"></div>
+
+  <div class="label">Response</div>
+  <div class="curve">
+    <svg viewBox="0 0 360 80" preserveAspectRatio="none">
+      <line x1="0" y1="40" x2="360" y2="40" stroke="#e6e6ea" stroke-width="1"/>
+      <path d="M0,48 C40,46 60,30 100,28 C140,26 160,44 200,46 C240,48 280,36 320,30 C340,27 350,28 360,29"
+            fill="none" stroke="#5b5bd6" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="100" cy="28" r="4" fill="#5b5bd6"/>
+      <circle cx="200" cy="46" r="4" fill="#5b5bd6"/>
+      <circle cx="320" cy="30" r="4" fill="#5b5bd6"/>
+    </svg>
+  </div>
+
+  <div class="chip"><span class="dot"></span> Spotify</div>
+
+  <div class="modes">
+    <div class="mode on">Equ</div>
+    <div class="mode">Bass &amp; Treble</div>
+    <div class="mode ghost">⋮</div>
+  </div>
+
+  <div class="knobs">
+    <div class="kcard">
+      <div class="dial" style="--a:122deg;--r:35deg"><div class="arc"></div><div class="ptr"></div><div class="cap"></div></div>
+      <div class="kmeta">Bass <b>34%</b></div>
+    </div>
+    <div class="kcard">
+      <div class="dial" style="--a:72deg;--r:-25deg"><div class="arc" style="background:conic-gradient(from 135deg,#34c759 0deg,#34c759 72deg,transparent 72deg 270deg,transparent 360deg)"></div><div class="ptr"></div><div class="cap"></div></div>
+      <div class="kmeta">Treble <b>20%</b></div>
+    </div>
+  </div>
+
+  <div class="modes" style="margin-top:14px">
+    <div class="mode">Limit</div>
+    <div class="mode" style="flex:0 0 48px">◉</div>
+    <div class="mode" style="flex:0 0 48px">☰</div>
+  </div>
+</div>
+
+<nav class="nav">
+  <button class="on"><span class="ico eq"></span>Equ</button>
+  <button><span class="ico pw"></span>Power</button>
+  <button><span class="ico gl"></span>Visual</button>
+  <button><span class="ico st"></span>Settings</button>
+</nav>
+
+<script>
+const bands=[
+  {hz:"Pre",db:0,pre:true},{hz:"31",db:5.8},{hz:"62",db:5.8},{hz:"125",db:3.0},
+  {hz:"250",db:0},{hz:"500",db:-1.5},{hz:"1K",db:-1.5},{hz:"2K",db:0},{hz:"4K",db:1.5},{hz:"8K",db:2.0},{hz:"16K",db:1.0}
+];
+const MIN=-12,MAX=12;
+const root=document.getElementById("faders");
+bands.forEach((b,i)=>{
+  const f=document.createElement("div");
+  f.className="fader"+(b.pre?" pre":"");
+  const frac=(b.db-MIN)/(MAX-MIN);
+  const top=frac*100;
+  f.innerHTML=`
+    <div class="db ${b.db===0?"z":""}">${b.db>0?"+":""}${b.db.toFixed(1)}</div>
+    <div class="slot" data-i="${i}">
+      <div class="fill" style="bottom:${b.pre?50-frac*100:0}%;height:${b.pre?Math.abs(frac-0.5)*100:top}%"></div>
+      <div class="knob" style="top:${b.pre?(1-frac)*100:(1-frac)*100}%"></div>
+    </div>
+    <div class="hz">${b.hz}${b.pre?"":"<small>Hz</small>"}</div>`;
+  root.appendChild(f);
+});
+// drag
+document.querySelectorAll(".slot").forEach(slot=>{
+  let drag=false;
+  const set=e=>{
+    const r=slot.getBoundingClientRect();
+    const y=((e.touches?e.touches[0].clientY:e.clientY)-r.top)/r.height;
+    const frac=1-Math.min(1,Math.max(0,y));
+    const db=MIN+frac*(MAX-MIN);
+    const i=+slot.dataset.i; bands[i].db=Math.round(db*10)/10;
+    const kn=slot.querySelector(".knob"), fl=slot.querySelector(".fill"),
+          lab=slot.parentElement.querySelector(".db");
+    kn.style.top=((1-frac)*100)+"%";
+    if(bands[i].pre){const mid=.5;const a=Math.min(frac,mid),b=Math.max(frac,mid);
+      fl.style.bottom=(a*100)+"%";fl.style.height=((b-a)*100)+"%";}
+    else{fl.style.bottom="0%";fl.style.height=(frac*100)+"%";}
+    lab.textContent=(bands[i].db>0?"+":"")+bands[i].db.toFixed(1);
+    lab.classList.toggle("z",bands[i].db===0);
+  };
+  slot.addEventListener("pointerdown",e=>{drag=true;set(e);slot.setPointerCapture(e.pointerId)});
+  slot.addEventListener("pointermove",e=>{if(drag)set(e)});
+  slot.addEventListener("pointerup",()=>drag=false);
+});
+</script>
+</body>
+</html>
