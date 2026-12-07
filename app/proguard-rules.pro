@@ -7,3 +7,10 @@
 -keepclasseswithmembers class com.tuneq.eq.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+# UpdateChecker (GitHub release JSON)
+-keepclassmembers class com.tuneq.app.UpdateChecker$** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.tuneq.app.UpdateChecker$** {
+    kotlinx.serialization.KSerializer serializer(...);
+}

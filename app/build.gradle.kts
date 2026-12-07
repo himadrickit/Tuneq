@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 // Release signing from env / .env (Makefile exports these)
@@ -22,8 +23,18 @@ android {
         applicationId = "com.tuneq.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Delta versioning: versionName = "Delta {code}" from version.properties
+        // Same appId + higher versionCode ⇒ installs over the previous APK.
+        // (Manual parse — `java.util` clashes with the Gradle `java` extension.)
+        val code = rootProject.file("version.properties")
+            .readLines()
+            .firstOrNull { it.startsWith("VERSION_CODE=") }
+            ?.substringAfter("=")
+            ?.trim()
+            ?.toIntOrNull()
+            ?: 1
+        versionCode = code
+        versionName = "Delta $code"
         vectorDrawables.useSupportLibrary = true
     }
 

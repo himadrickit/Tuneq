@@ -16,7 +16,7 @@ TUNEQ_KEYSTORE_PASSWORD ?= changeit
 TUNEQ_KEY_ALIAS ?= tuneq
 TUNEQ_KEY_PASSWORD ?= $(TUNEQ_KEYSTORE_PASSWORD)
 
-.PHONY: help shell env keystore sdk-check build debug release signed install test lint clean apk zip
+.PHONY: help shell env keystore sdk-check build debug release signed install test lint clean apk zip bump
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -70,6 +70,9 @@ signed: keystore sdk-check ## Release APK signed with .env keystore
 	@sha256sum $(APP_RELEASE_APK)
 
 release: signed ## Alias for signed release
+
+bump: ## +1 Delta version (versionName = Delta N; installs over previous)
+	@python3 -c "import re,pathlib;p=pathlib.Path('version.properties');t=p.read_text();m=re.search(r'VERSION_CODE=(\d+)',t);c=int(m.group(1))+1;p.write_text(re.sub(r'VERSION_CODE=\d+','VERSION_CODE='+str(c),t));print('Delta',c)"
 
 install: build ## Debug build + install
 	$(GRADLE) :app:installDebug

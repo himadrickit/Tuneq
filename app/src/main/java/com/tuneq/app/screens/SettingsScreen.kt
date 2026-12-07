@@ -29,8 +29,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -285,6 +289,63 @@ fun SettingsScreen(vm: TuneqViewModel) {
 
             HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
+            // ── App update (GitHub releases) ─────────────────────
+            SectionTitle("Update")
+            val currentVersion = remember(context) {
+                runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                }.getOrNull() ?: "Delta 1"
+            }
+            var updateFound by remember { mutableStateOf<com.tuneq.app.UpdateChecker.Result?>(null) }
+            var updateChecking by remember { mutableStateOf(true) }
+            var updateError by remember { mutableStateOf(false) }
+            var updateTick by remember { mutableStateOf(0) }
+
+            LaunchedEffect(updateTick) {
+                updateChecking = true
+                updateError = false
+                val latest = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.tuneq.app.UpdateChecker.checkForUpdate(currentVersion)
+                }
+                updateFound = latest
+                updateChecking = false
+                updateError = latest == null && updateTick > 0
+            }
+
+            when {
+                updateChecking -> Text(
+                    text = "Checking for updates…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                updateFound != null -> ActionRow(
+                    title = "Update available — ${updateFound!!.version}",
+                    subtitle = "Installs over this version · no uninstall needed",
+                ) {
+                    val url = updateFound!!.apkUrl ?: updateFound!!.pageUrl
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                        )
+                    }
+                }
+                updateError -> ActionRow(
+                    title = "Check for updates",
+                    subtitle = "Couldn't reach GitHub — tap to retry",
+                ) {
+                    updateTick++
+                }
+                else -> Text(
+                    text = "You're on the latest (v$currentVersion)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+
             // ── About ────────────────────────────────────────────
             Text(
                 text = stringResource(R.string.about),
@@ -293,7 +354,7 @@ fun SettingsScreen(vm: TuneqViewModel) {
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
             Text(
-                text = "v0.1.0 · local presets · no ads · no account",
+                text = "v$currentVersion · local presets · no ads · no account",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.padding(horizontal = 16.dp),
