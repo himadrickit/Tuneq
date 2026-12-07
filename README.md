@@ -29,6 +29,10 @@ No paywall, no accounts, no telemetry. Local presets only.
 
 - Background Servicing with notification
 
+## Features (D5)
+
+- Version Checker and update
+
 ## Develop 
 ### Nix
 
