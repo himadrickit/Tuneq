@@ -131,13 +131,15 @@ private fun TuneqApp(vm: TuneqViewModel) {
                             label = tab.label,
                             selected = current == tab.route,
                             onClick = {
-                                // Always jump to the tab page — clears Settings if it's open
+                                // Settings is a peer page: always leave it and land on the tab.
+                                // No save/restore — restoreState was resurrecting the Settings stack.
                                 nav.navigate(tab.route) {
                                     popUpTo(nav.graph.startDestinationId) {
-                                        saveState = true
+                                        inclusive = false
+                                        saveState = false
                                     }
                                     launchSingleTop = true
-                                    restoreState = true
+                                    restoreState = false
                                 }
                             },
                         )
@@ -176,13 +178,18 @@ private fun TuneqApp(vm: TuneqViewModel) {
             startDestination = "tone",
             modifier = Modifier.padding(padding),
         ) {
-            composable("tone") { ToneScreen(vm, onOpenSettings = { nav.navigate("settings") }) }
-            composable("bands") { BandsScreen(vm, onOpenSettings = { nav.navigate("settings") }) }
+            // Settings is a standalone peer page (like the tabs), pushed normally
+            composable("tone") {
+                ToneScreen(vm, onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } })
+            }
+            composable("bands") {
+                BandsScreen(vm, onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } })
+            }
             composable("compressor") {
-                CompressorScreen(vm, onOpenSettings = { nav.navigate("settings") })
+                CompressorScreen(vm, onOpenSettings = { nav.navigate("settings") { launchSingleTop = true } })
             }
             composable("settings") {
-                // No back button — bottom pill tabs leave this screen
+                // No back button — bottom pill tabs always switch pages
                 SettingsScreen(vm)
             }
         }
