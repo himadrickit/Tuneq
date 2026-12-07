@@ -1,18 +1,11 @@
-# Tuneq
+# TuneQ
+
+![image](./assets/Design.png)
 
 Original Android equalizer — Kotlin, Jetpack Compose, Material You.
 No paywall, no accounts, no telemetry. Local presets only.
 
-## Modules
-
-| Path | Role |
-|------|------|
-| `:app` | UI (Compose), ViewModel, foreground service |
-| `:core:eq` | Pure Kotlin: band grids, presets, curve math (unit-tested) |
-| `:core:audio` | Android `AudioEffect` + `Visualizer` wrappers |
-| `:core:design` | Material 3 theme / typography (dynamic color) |
-
-## Features (v0.1)
+## Features (D1)
 
 - Graphic EQ: 5 / 10 / 15 / 31 bands, ±15 dB, log-frequency curve preview
 - Built-in presets (Flat, Bass, Treble, Vocal, …) + save/delete custom
@@ -21,7 +14,19 @@ No paywall, no accounts, no telemetry. Local presets only.
 - Material You dynamic color (Android 12+)
 - Effects via platform `Equalizer` / `BassBoost` / `Virtualizer` / `LoudnessEnhancer`
 
-## Develop (Nix)
+## Features (D2)
+
+- Added Theme Support
+- Import Presets
+
+## Features (D3)
+
+- Fix: Amoled Black shows up on Dark mode
+- Export Presets
+- Preset Repos
+
+## Develop 
+### Nix
 
 ```bash
 nix develop          # JDK 17, Android SDK, Gradle
@@ -31,7 +36,7 @@ gradle :app:installDebug
 
 `flake.nix` wires `JAVA_HOME`, `ANDROID_HOME`, and writes `local.properties`.
 
-## Without Nix
+### Without Nix
 
 - JDK 17
 - Android SDK 35 + build-tools 35.0.0
@@ -45,6 +50,5 @@ gradle :core:eq:test
 
 ## Notes
 
-- Target the global playback session (`audioSessionId = 0`) for system-wide
-  output shaping; OEM skins may restrict this.
+- Target the global playback session (`audioSessionId = 0`) for system-wide output shaping; OEM skins may restrict this.
 - All feature implementations are original; no third-party app code or assets.
