@@ -21,9 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -48,6 +45,7 @@ import com.tuneq.app.screens.BandsScreen
 import com.tuneq.app.screens.CompressorScreen
 import com.tuneq.app.screens.SettingsScreen
 import com.tuneq.app.screens.ToneScreen
+import com.tuneq.app.ui.components.PowerIcon
 import com.tuneq.app.ui.components.noRippleClickable
 import com.tuneq.design.TuneqTheme
 
@@ -68,13 +66,8 @@ class MainActivity : ComponentActivity() {
         ) {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
-        // Ask for notification access so the preset quick-actions are visible
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        // Notification permission is opt-in via the Tone-screen card / Settings —
+        // no surprise system popup on launch.
         com.tuneq.app.service.EqForegroundService.start(this)
         setContent {
             val vm: TuneqViewModel = viewModel()
@@ -171,15 +164,13 @@ private fun TuneqApp(vm: TuneqViewModel) {
                         .noRippleClickable { vm.setEnabled(!config.eq.enabled) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.PowerSettingsNew,
-                        contentDescription = stringResource(R.string.eq_enabled),
+                    PowerIcon(
                         tint = if (config.eq.enabled) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.size(28.dp),
+                        size = 28.dp,
                     )
                 }
             }

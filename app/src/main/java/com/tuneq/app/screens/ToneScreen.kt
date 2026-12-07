@@ -78,6 +78,31 @@ fun ToneScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { ok -> permGranted = ok }
 
+    // Opt-in notification permission (Tone card) — never auto-prompted.
+    // On grant: card clears itself and the notification posts immediately.
+    var notifBannerDismissed by remember { mutableStateOf(false) }
+    var notifGranted by remember {
+        mutableStateOf(
+            android.os.Build.VERSION.SDK_INT < 33 ||
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val notifPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { ok ->
+        if (ok) {
+            notifGranted = true
+            // Smooth: show the keep-alive notification right away
+            runCatching {
+                com.tuneq.app.service.EqForegroundService.start(context)
+                com.tuneq.app.service.EqForegroundService.refresh(context)
+            }
+        }
+    }
+
     LaunchedEffect(permGranted) {
         if (!permGranted) return@LaunchedEffect
         val src = VisualizerSource(context = context)
@@ -254,7 +279,83 @@ fun ToneScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        // Free space → push optional background card to the bottom
+        Spacer(Modifier.weight(1f))
+
+        if (!notifGranted && !notifBannerDismissed) {
+            BackgroundNotifCard(
+                onEnable = {
+                    notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                },
+                onDismiss = { notifBannerDismissed = true },
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+    }
+}
+
+/**
+ * Modern inline card in the Tone free-space — opt-in only, no system popup.
+ * Lets people enable background/preset notifications when they choose.
+ */
+@Composable
+private fun BackgroundNotifCard(
+    onEnable: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+    val primary = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .background(surface, RoundedCornerShape(22.dp))
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = "Background presets",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = onSurface,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "A silent notification keeps EQ alive & lets you switch presets when the app is closed",
+                style = MaterialTheme.typography.bodySmall,
+                color = onSurfaceVariant,
+            )
+        }
+        // Enable pill
+        Box(
+            modifier = Modifier
+                .background(primaryContainer, RoundedCornerShape(999.dp))
+                .noRippleClickable(onEnable)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Text("Enable", style = MaterialTheme.typography.labelMedium, color = primary)
+        }
+        // Dismiss
+        Box(
+            modifier = Modifier
+                .padding(4.dp)
+                .noRippleClickable(onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "✕",
+                style = MaterialTheme.typography.labelLarge,
+                color = onSurfaceVariant,
+            )
+        }
     }
 }
 
