@@ -24,8 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -58,7 +56,9 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private val notifLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            // If denied, Settings can re-prompt; service still runs (silent on 13+)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,12 +68,12 @@ class MainActivity : ComponentActivity() {
         ) {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
-        // Keep-alive notification with preset actions
+        // Ask for notification access so the preset quick-actions are visible
         if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, "android.permission.POST_NOTIFICATIONS")
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            notifLauncher.launch("android.permission.POST_NOTIFICATIONS")
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         com.tuneq.app.service.EqForegroundService.start(this)
         setContent {

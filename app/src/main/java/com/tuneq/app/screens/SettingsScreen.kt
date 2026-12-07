@@ -1,9 +1,13 @@
 package com.tuneq.app.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +55,7 @@ fun SettingsScreen(vm: TuneqViewModel) {
     val themeMode by vm.themeMode.collectAsState()
     val amoled by vm.amoled.collectAsState()
     val importMessage by vm.importMessage.collectAsState()
+    val presets by vm.presets.collectAsState()
     val context = LocalContext.current
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -187,6 +192,63 @@ fun SettingsScreen(vm: TuneqViewModel) {
                             Intent(Intent.ACTION_VIEW, Uri.parse(repo.second)),
                         )
                     }
+                }
+            }
+
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+
+            // ── Notification presets (quick actions) ─────────────
+            SectionTitle("Notification presets")
+
+            // Permission status — tap to (re)show the system dialog
+            val notifPermLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission(),
+            ) { }
+            val notifGranted = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            ActionRow(
+                title = if (notifGranted) "Notifications: allowed" else "Enable notifications",
+                subtitle = if (notifGranted) {
+                    "Quick-action buttons are visible in the notification"
+                } else {
+                    "Tap to show the system dialog — without it, preset buttons stay hidden"
+                },
+            ) {
+                if (!notifGranted && Build.VERSION.SDK_INT >= 33) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+
+            Text(
+                text = "Choose up to 3 presets as one-tap buttons in the notification",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            val notifIds by vm.notifPresets.collectAsState()
+            presets.forEach { p ->
+                val checked = notifIds.contains(p.id)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .noRippleClickable { vm.setNotifPreset(p.id, !checked) }
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        p.name,
+                        modifier = Modifier.weight(1f),
+                        color = if (checked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        if (checked) "✓" else "",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
 

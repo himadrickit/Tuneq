@@ -17,15 +17,17 @@ import com.tuneq.eq.EngineConfig
 import com.tuneq.eq.Preset
 import com.tuneq.eq.PresetCodec
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /**
- * Lightweight keep-alive + preset quick-actions notification.
+ * Lightweight keep-alive + preset quick-actions.
  *
- * - Low-importance, ongoing: stops OEM kill without stealing focus (goal 1)
- * - Up to 3 action buttons apply presets without opening the app (goal 2)
- * - Static [refresh] re-posts from SharedPreferences — service never owns DSP;
- *   [com.tuneq.app.TuneqViewModel] remains the audio source of truth.
+ * - Fully silent (no sound / no heads-up on EQ changes)
+ * - Skips re-post when content is unchanged
+ * - Stops itself when EQ is off (zero background cost after closing the app
+ *   with EQ disabled)
+ * - Reads the user-chosen preset list from prefs ("notif_presets")
  */
 class EqForegroundService : LifecycleService() {
 
@@ -36,7 +38,6 @@ class EqForegroundService : LifecycleService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Each start (e.g. from MainActivity) just re-syncs the notification
         runCatching {
             NotificationManagerCompat.from(this)
                 .notify(NOTIFICATION_ID, buildNotification(this))
@@ -51,10 +52,13 @@ class EqForegroundService : LifecycleService() {
                 NotificationChannel(
                     CHANNEL_ID,
                     "Tuneq effects",
+                    // LOW: no heads-up, no sound — stays out of the way
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Keeps equalizer active · preset quick actions"
+                    description = "Equalizer status · preset quick actions"
                     setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
                 },
             )
         }
@@ -63,8 +67,13 @@ class EqForegroundService : LifecycleService() {
     companion object {
         private const val CHANNEL_ID = "tuneq_fx"
         private const val NOTIFICATION_ID = 42
+        private const val KEY_NOTIF_PRESETS = "notif_presets"
+        private const val MAX_ACTIONS = 3
 
-        /** Start the keep-alive service (idempotent). */
+        /** Content fingerprint — skip notify() when nothing visible changed. */
+        @Volatile
+        private var lastSignature: String? = null
+
         fun start(context: Context) {
             val i = Intent(context, EqForegroundService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -74,16 +83,35 @@ class EqForegroundService : LifecycleService() {
             }
         }
 
+        /** Stop keep-alive entirely (EQ off / user wants zero background). */
+        fun stop(context: Context) {
+            lastSignature = null
+            runCatching {
+                NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+            }
+            runCatching { context.stopService(Intent(context, EqForegroundService::class.java)) }
+        }
+
         /**
-         * Re-post the notification from current prefs. Safe to call any time —
-         * if the service isn't running this is a no-op notify (channel exists
-         * after first start; if never started, we start first).
+         * Re-post only when the visible payload changed. Always silent —
+         * changing EQ must never pop the notification.
          */
         fun refresh(context: Context) {
             runCatching {
+                val notification = buildNotification(context)
+                val sig = signatureOf(notification)
+                if (sig == lastSignature) return
+                lastSignature = sig
                 NotificationManagerCompat.from(context)
-                    .notify(NOTIFICATION_ID, buildNotification(context))
+                    .notify(NOTIFICATION_ID, notification)
             }
+        }
+
+        private fun signatureOf(n: Notification): String {
+            val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+            val text = n.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+            val actions = (n.actions ?: emptyArray()).joinToString(",") { it.title?.toString() ?: "" }
+            return "$title|$text|$actions"
         }
 
         fun buildNotification(context: Context): Notification {
@@ -92,13 +120,12 @@ class EqForegroundService : LifecycleService() {
                 PresetCodec.decode(prefs.getString("config", null) ?: error("empty"))
             }.getOrDefault(EngineConfig())
             val presets = loadPresets(prefs)
-
             val currentName = presets.firstOrNull { it.id == config.presetId }?.name ?: "Custom"
             val title = if (config.eq.enabled) "Tuneq · $currentName" else "Tuneq · EQ off"
             val body = if (config.eq.enabled) {
                 "${config.eq.bandCount.value}-band equalizer active"
             } else {
-                "Tap to open · presets below"
+                "Open Tuneq to start equalizing"
             }
 
             val open = PendingIntent.getActivity(
@@ -108,41 +135,53 @@ class EqForegroundService : LifecycleService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            return NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setContentIntent(open)
-                .setOngoing(true)
+                .setOngoing(config.eq.enabled)
                 .setOnlyAlertOnce(true)
+                .setSilent(true) // never alert on updates
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setShowWhen(false)
-
-            // Up to 3 preset actions (Android action-button cap)
-            presetActions(presets, config).forEach { preset ->
-                builder.addAction(
-                    0,
-                    preset.name,
-                    presetPendingIntent(context, preset.id),
-                )
-            }
-
-            return builder.build()
+                .apply {
+                    if (config.eq.enabled) {
+                        notificationPresets(presets, prefs).forEach { preset ->
+                            addAction(0, preset.name, presetPendingIntent(context, preset.id))
+                        }
+                    }
+                }
+                .build()
         }
 
-        /**
-         * Flat first, then the active preset if any, then fill — always ≤3.
-         */
-        private fun presetActions(presets: List<Preset>, config: EngineConfig): List<Preset> {
-            val flat = presets.firstOrNull { it.id == "flat" }
-            val current = presets.firstOrNull { it.id == config.presetId && it.id != "flat" }
-            val rest = presets.filter {
-                it.id != "flat" && it.id != config.presetId && it.builtin
+        /** User-chosen preset ids (max 3); falls back to Flat + first builtins. */
+        private fun notificationPresets(
+            presets: List<Preset>,
+            prefs: android.content.SharedPreferences,
+        ): List<Preset> {
+            val chosenIds: List<String>? = runCatching {
+                val raw = prefs.getString(KEY_NOTIF_PRESETS, null)
+                if (raw == null) {
+                    null
+                } else {
+                    Json.decodeFromString(ListSerializer(String.serializer()), raw)
+                }
+            }.getOrNull()
+
+            val byId = presets.associateBy { it.id }
+            val chosen: List<Preset> = chosenIds?.mapNotNull { id -> byId[id] } ?: emptyList()
+
+            if (chosen.isNotEmpty()) {
+                return chosen.take(MAX_ACTIONS)
             }
-            return (listOfNotNull(flat, current) + rest)
-                .distinctBy { it.id }
-                .take(3)
+            // Default: Flat + two common builtins
+            return listOfNotNull(
+                byId["flat"],
+                byId["bass"],
+                byId["treble"],
+            ).take(MAX_ACTIONS)
         }
 
         private fun presetPendingIntent(context: Context, presetId: String): PendingIntent {
