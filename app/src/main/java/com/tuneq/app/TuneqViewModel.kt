@@ -6,23 +6,26 @@ import androidx.lifecycle.viewModelScope
 import com.tuneq.audio.EffectSession
 import com.tuneq.eq.BandCount
 import com.tuneq.eq.BuiltinPresets
+import com.tuneq.eq.EqBand
 import com.tuneq.eq.EngineConfig
 import com.tuneq.eq.EqState
 import com.tuneq.eq.ExtraEffects
 import com.tuneq.eq.Preset
 import com.tuneq.eq.PresetCodec
+import com.tuneq.eq.PresetImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+/** Light · Dark · Dynamic (Material You). */
+enum class ThemeMode { LIGHT, DARK, DYNAMIC }
 
 /**
  * Single source of truth for EQ state. Persists to SharedPreferences as JSON
- * via [PresetCodec]; pushes to [EffectSession] on every change (debounced by
- * the caller for slider drags).
+ * via [PresetCodec]; pushes to [EffectSession] on every change.
  */
 class TuneqViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -41,6 +44,16 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
     private val _bandCount = MutableStateFlow(BandCount.BAND_10)
     val bandCount: StateFlow<BandCount> = _bandCount.asStateFlow()
 
+    private val _themeMode = MutableStateFlow(loadThemeMode())
+    val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _amoled = MutableStateFlow(prefs.getBoolean(KEY_AMOLED, false))
+    val amoled: StateFlow<Boolean> = _amoled.asStateFlow()
+
+    /** One-shot import result for the Settings toast/label. */
+    private val _importMessage = MutableStateFlow<String?>(null)
+    val importMessage: StateFlow<String?> = _importMessage.asStateFlow()
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             effects.attach()
@@ -51,12 +64,13 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setEnabled(enabled: Boolean) = updateConfig { it.copy(eq = it.eq.copy(enabled = enabled)) }
 
-    fun setBandGain(index: Int, gainMb: Int) =
-        updateConfig { it.copy(eq = it.eq.withGain(index, gainMb)) }
+    fun setBandGain(index: Int, gainMb: Int) = applyEqChange {
+        it.withGain(index, gainMb)
+    }
 
     fun setBandCount(count: BandCount) {
         _bandCount.value = count
-        updateConfig { it.copy(eq = it.eq.withBandCount(count)) }
+        applyEqChange { it.withBandCount(count) }
     }
 
     fun flatten() = updateConfig { it.copy(eq = it.eq.flat(), presetId = null) }
@@ -68,7 +82,11 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
     fun setBalance(ui: Int) = updateExtras { it.copy(balance = ui.coerceIn(-100, 100)) }
     fun setLimiter(on: Boolean) = updateExtras { it.copy(limiter = on) }
 
-    fun setPreamp(mb: Int) = updateConfig { it.copy(eq = it.eq.withPreamp(mb)) }
+    fun setPreamp(mb: Int) = applyEqChange { it.withPreamp(mb) }
+
+    fun setAutoPreamp(on: Boolean) = updateConfig {
+        it.copy(autoPreamp = on, eq = if (on) withAutoPreamp(it.eq) else it.eq)
+    }
 
     fun setCompressor(c: com.tuneq.eq.CompressorConfig) =
         updateConfig { it.copy(compressor = c) }
@@ -77,6 +95,7 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         updateConfig {
             it.copy(eq = preset.state, presetId = preset.id, extras = it.extras)
         }
+        _bandCount.value = preset.state.bandCount
     }
 
     fun saveCustomPreset(name: String) {
@@ -92,6 +111,66 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         persistPresets()
         if (_config.value.presetId == id) {
             updateConfig { it.copy(presetId = null) }
+        }
+    }
+
+    /**
+     * Import a Poweramp / AutoEQ-compatible preset text file.
+     * @return true on success; [importMessage] holds the outcome for the UI.
+     */
+    fun importPresetText(displayName: String, text: String): Boolean {
+        val result = PresetImport.parse(text, fallbackName = displayName.ifBlank { "Imported" })
+        if (result == null) {
+            _importMessage.value = "Unrecognized preset format"
+            return false
+        }
+        val id = "imported_${System.currentTimeMillis()}"
+        val preset = Preset(id = id, name = result.name, state = result.state, builtin = false)
+        _presets.update { list -> list + preset }
+        persistPresets()
+        _bandCount.value = result.state.bandCount
+        updateConfig { it.copy(eq = result.state, presetId = id) }
+        _importMessage.value = "Imported “${result.name}”"
+        return true
+    }
+
+    fun clearImportMessage() {
+        _importMessage.value = null
+    }
+
+    fun reportImportError(message: String) {
+        _importMessage.value = message
+    }
+
+    /** Factory defaults: flat EQ, default extras/compressor, keep custom presets. */
+    fun resetAll() {
+        updateConfig { EngineConfig() }
+        _bandCount.value = BandCount.BAND_10
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        prefs.edit().putString(KEY_THEME, mode.name).apply()
+    }
+
+    fun setAmoled(on: Boolean) {
+        _amoled.value = on
+        prefs.edit().putBoolean(KEY_AMOLED, on).apply()
+    }
+
+    /** Anti-clip: preamp = −max(0, highest band gain). */
+    private fun withAutoPreamp(eq: EqState): EqState {
+        val maxMb = eq.bands.maxOfOrNull { it.gainMb } ?: 0
+        val preamp = if (maxMb > 0) -maxMb else 0
+        return eq.copy(preampMb = preamp.coerceIn(EqBand.MIN_MB, EqBand.MAX_MB))
+    }
+
+    /** Apply an EqState transform, optionally re-running auto-preamp. */
+    private fun applyEqChange(transform: (EqState) -> EqState) {
+        updateConfig { cfg ->
+            var eq = transform(cfg.eq)
+            if (cfg.autoPreamp) eq = withAutoPreamp(eq)
+            cfg.copy(eq = eq)
         }
     }
 
@@ -113,16 +192,20 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadConfig(): EngineConfig =
-        runCatching { PresetCodec.decode(prefs.getString("config", null) ?: error("empty")) }
+        runCatching { PresetCodec.decode(prefs.getString(KEY_CONFIG, null) ?: error("empty")) }
             .getOrDefault(EngineConfig())
 
     private fun persistConfig() {
-        prefs.edit().putString("config", PresetCodec.encode(_config.value)).apply()
+        prefs.edit().putString(KEY_CONFIG, PresetCodec.encode(_config.value)).apply()
     }
+
+    private fun loadThemeMode(): ThemeMode =
+        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, ThemeMode.DYNAMIC.name)!!) }
+            .getOrDefault(ThemeMode.DYNAMIC)
 
     private fun loadPresets(): List<Preset> {
         val custom = runCatching {
-            val raw = prefs.getString("presets", null) ?: return@runCatching emptyList()
+            val raw = prefs.getString(KEY_PRESETS, null) ?: return@runCatching emptyList()
             kotlinx.serialization.json.Json.decodeFromString(
                 kotlinx.serialization.builtins.ListSerializer(Preset.serializer()),
                 raw,
@@ -137,11 +220,18 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
             kotlinx.serialization.builtins.ListSerializer(Preset.serializer()),
             custom,
         )
-        prefs.edit().putString("presets", raw).apply()
+        prefs.edit().putString(KEY_PRESETS, raw).apply()
     }
 
     override fun onCleared() {
         effects.release()
         super.onCleared()
+    }
+
+    companion object {
+        private const val KEY_CONFIG = "config"
+        private const val KEY_PRESETS = "presets"
+        private const val KEY_THEME = "themeMode"
+        private const val KEY_AMOLED = "amoled"
     }
 }

@@ -28,7 +28,8 @@ data class CompressorConfig(
     val thresholdDb: Float = -20f,   // -50..0
     val gainDb: Float = 0f,          // 0..35
     val balance: Float = 0f,         // -1..1
-    val volumePercent: Int = 100,    // 0..150
+    // volumePercent removed — no portable Android global-gain effect;
+    // old persisted JSON still decodes (ignoreUnknownKeys).
 )
 
 /** Everything the engine needs to render a session. */
@@ -38,10 +39,12 @@ data class EngineConfig(
     val extras: ExtraEffects = ExtraEffects(),
     val compressor: CompressorConfig = CompressorConfig(),
     val presetId: String? = null,
+    /** When true, preamp is auto-set to −max(band gain) so boosts never clip. */
+    val autoPreamp: Boolean = false,
 )
 
 object PresetCodec {
-    private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+    val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
 
     fun encode(config: EngineConfig): String = json.encodeToString(EngineConfig.serializer(), config)
 

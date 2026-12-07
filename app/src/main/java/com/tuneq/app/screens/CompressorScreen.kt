@@ -17,6 +17,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -37,7 +38,7 @@ import kotlin.math.roundToInt
 
 /**
  * Compressor tab — Poweramp-style option set as plain sliders:
- * Attack · Release · Ratio · Frequency · Threshold · Gain · Balance · Volume
+ * Attack · Release · Ratio · Frequency · Threshold · Gain · Balance
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,30 +138,54 @@ fun CompressorScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
 
             HorizontalDivider()
 
-            // Balance — full width (L ← → R)
-            Row(Modifier.fillMaxWidth()) {
-                Text("L", style = MaterialTheme.typography.labelSmall)
-                Box(Modifier.weight(1f)) {
-                    LabeledSlider(
-                        label = "Balance",
-                        valueText = "%.2f".format(c.balance),
+            // Balance — L/R sit inside the track ends; Reset aligns with the label
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Balance", style = MaterialTheme.typography.titleSmall)
+                    Box(
+                        modifier = Modifier.noRippleClickable {
+                            vm.setCompressor(c.copy(balance = 0f))
+                        },
+                    ) {
+                        Text(
+                            "Reset",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth()) {
+                    Slider(
                         value = (c.balance + 1f) / 2f,
                         onValueChange = { v -> vm.setCompressor(c.copy(balance = v * 2f - 1f)) },
-                        range = 0f..1f,
+                        valueRange = 0f..1f,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .padding(horizontal = 28.dp),
+                    )
+                    Text(
+                        "L",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 4.dp),
+                    )
+                    Text(
+                        "R",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 4.dp),
                     )
                 }
-                Text("R", style = MaterialTheme.typography.labelSmall)
             }
-
-            LabeledSlider(
-                label = "Volume",
-                valueText = "${c.volumePercent}%",
-                value = c.volumePercent / 100f,
-                onValueChange = { v ->
-                    vm.setCompressor(c.copy(volumePercent = (v * 100).roundToInt().coerceIn(0, 150)))
-                },
-                range = 0f..1.5f,
-            )
 
             Text(
                 text = "Compressor DSP applies on supported devices; controls persist with your session.",

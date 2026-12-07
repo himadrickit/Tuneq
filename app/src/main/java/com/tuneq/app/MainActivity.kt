@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -64,8 +65,20 @@ class MainActivity : ComponentActivity() {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
         setContent {
-            TuneqTheme {
-                TuneqApp()
+            val vm: TuneqViewModel = viewModel()
+            val themeMode by vm.themeMode.collectAsState()
+            val amoled by vm.amoled.collectAsState()
+            val dark = when (themeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.DYNAMIC -> isSystemInDarkTheme()
+            }
+            TuneqTheme(
+                darkTheme = dark,
+                dynamicColor = themeMode == ThemeMode.DYNAMIC,
+                amoled = amoled && dark,
+            ) {
+                TuneqApp(vm)
             }
         }
     }
@@ -79,7 +92,7 @@ private data class Tab(val route: String, val label: String)
  * Tabs: Tone · Bands · Comp — Settings is in the top corner of each screen.
  */
 @Composable
-private fun TuneqApp(vm: TuneqViewModel = viewModel()) {
+private fun TuneqApp(vm: TuneqViewModel) {
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
