@@ -1,0 +1,21 @@
+[tools]
+java = "temurin-21"
+gradle = "latest"
+github-cli = "latest"
+jq = "latest"
+python = "latest"
+android-sdk = "latest"
+
+[env]
+_.file = ".env"
+GRADLE_USER_HOME = "$HOME/.gradle"
+
+[tasks.sdk]
+description = "One-time: install platform-tools (adb) and build-tools/36.0.0 (aapt2, apksigner, zipalign) into the mise android-sdk"
+run = '''
+# Android sdk installations
+android sdk install platforms/android-35
+android sdk install platform-tools
+android sdk install build-tools/35.0.0
+android sdk install build-tools/36.0.0
+'''
