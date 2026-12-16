@@ -58,8 +58,8 @@ import com.tuneq.eq.BandCount
 import com.tuneq.app.ui.components.noRippleClickable
 
 /**
- * Bands tab: preamp + graphic EQ faders + preset picker sheet
- * (Poweramp-style: full-width panel slides up from the bottom, scrollable).
+ * Bands tab: preamp + graphic EQ faders + full-screen preset sheet
+ * (Rappi-style: covers the app, drag the header down to dismiss).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +71,16 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
     var presetQuery by remember { mutableStateOf("") }
     val currentName = presets.firstOrNull { it.id == config.presetId }?.name ?: "Custom"
     val listState = rememberLazyListState()
+
+    fun closeSheet() {
+        menuOpen = false
+        presetQuery = ""
+    }
+
+    fun openSheet() {
+        presetQuery = ""
+        menuOpen = true
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -88,7 +98,6 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                 },
             )
 
-            // Response curve
             EqCurve(
                 state = config.eq,
                 modifier = Modifier
@@ -99,7 +108,6 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
 
             Spacer(Modifier.height(8.dp))
 
-            // Fader strip: preamp + bands — horizontal scroll, each fader draggable
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -141,7 +149,6 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
 
             Spacer(Modifier.height(4.dp))
 
-            // Band-count chips (small, secondary)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -180,7 +187,6 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
 
-            // Preset trigger row — opens bottom-up sheet
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -189,10 +195,7 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    modifier = Modifier.noRippleClickable {
-                        presetQuery = ""
-                        menuOpen = true
-                    },
+                    modifier = Modifier.noRippleClickable { openSheet() },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -218,7 +221,6 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                 )
             }
 
-            // Active preset chips (quick access, single row)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -248,7 +250,7 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
             Spacer(Modifier.height(16.dp))
         }
 
-        // ── Preset picker: slides up from bottom (Poweramp-style) ─────────
+        // ── Preset sheet: nearly full-screen; ✕ / scrim close smoothly ──────
         AnimatedVisibility(
             visible = menuOpen,
             enter = fadeIn(tween(180)) + slideInVertically(
@@ -261,70 +263,71 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
             ),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Scrim — tap outside to dismiss
+            // Dimmed scrim behind the sheet (bands barely peek at the top)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .noRippleClickable {
-                        menuOpen = false
-                        presetQuery = ""
-                    },
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .noRippleClickable { closeSheet() },
             ) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .fillMaxHeight(0.75f)
-                        .navigationBarsPadding()
+                        .fillMaxHeight(0.93f)
                         .background(
                             MaterialTheme.colorScheme.surfaceContainerHigh,
                             RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                         )
-                        // Consume clicks so scrim doesn't dismiss when tapping the sheet
+                        .navigationBarsPadding()
+                        // Consume taps so scrim doesn't dismiss when tapping the sheet body
                         .noRippleClickable { }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
                 ) {
-                    // Drag handle
+                    // Decorative handle (not draggable)
                     Box(
                         Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(40.dp)
-                            .height(4.dp)
-                            .background(
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                RoundedCornerShape(999.dp),
-                            ),
-                    )
-                    Spacer(Modifier.height(12.dp))
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .width(44.dp)
+                                .height(5.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                    RoundedCornerShape(999.dp),
+                                ),
+                        )
+                    }
 
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             "Presets",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
                         )
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(40.dp)
                                 .background(
                                     MaterialTheme.colorScheme.surfaceVariant,
                                     RoundedCornerShape(999.dp),
                                 )
-                                .noRippleClickable {
-                                    menuOpen = false
-                                    presetQuery = ""
-                                },
+                                .noRippleClickable { closeSheet() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 Icons.Default.Close,
                                 contentDescription = "Close",
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(20.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -373,8 +376,7 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                                         )
                                         .noRippleClickable {
                                             vm.applyPreset(p)
-                                            menuOpen = false
-                                            presetQuery = ""
+                                            closeSheet()
                                         }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
@@ -425,11 +427,10 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                                             RoundedCornerShape(16.dp),
                                         )
                                         .noRippleClickable {
-                                            menuOpen = false
-                                            presetQuery = ""
                                             vm.saveCustomPreset(
                                                 "Custom ${presets.count { !it.builtin } + 1}",
                                             )
+                                            closeSheet()
                                         }
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
