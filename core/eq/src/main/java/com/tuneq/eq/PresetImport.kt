@@ -4,30 +4,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Parses third-party / Poweramp-compatible graphic-EQ preset text into [EqState].
+ * Parses preset files into [EqState].
  *
- * Supported formats (Poweramp preset list → Import, AutoEQ downloads, etc.):
- *
- * 1. AutoEQ / Poweramp graphic `.txt`:
- *    ```
- *    Preamp: -6.2 dB
- *    Filter: ON 0.0 dB f 31 Hz
- *    Filter: ON 1.5 dB f 62 Hz
- *    ```
- *
- * 2. AutoEQ parametric lines:
- *    ```
- *    Filter: ON PK Fc 50 Hz Gain -2.00 dB Q 0.70
- *    ```
- *
- * 3. Plain `freq:gain_dB` or `freq gain_dB` lines:
- *    ```
- *    250: -2.5
- *    1000 1.0
- *    ```
- *
- * 4. JSON: `{"preampDb": -6.2, "filters": [{"hz": 31, "db": 0.0}, …]}`
- *    or a bare list of such filters.
+ * Supported:
+ *  1. Tuneq export JSON bundle (round-trip)
+ *  2. AutoEQ / Poweramp **GraphicEQ** — `GraphicEQ: 20 -0.2; 21 -0.2; …`
+ *  3. AutoEQ / Poweramp **ParametricEQ** — `Filter 1: ON PK Fc 31 Hz Gain 6.3 dB Q 1.41`
+ *     (optional filter number; types PK/LS/HS/PEQ/…)
+ *  4. Legacy graphic — `Preamp: -6.2 dB` + `Filter: ON 1.5 dB f 62 Hz`
+ *  5. Plain lines — `250: -2.5` / `250 -2.5`
+ *  6. JSON — `{preampDb, filters:[{hz,db}]}` or filters array
  */
 object PresetImport {
 
@@ -37,52 +23,111 @@ object PresetImport {
     )
 
     private val preampRe = Regex("""(?i)preamp\s*[:=]\s*(-?\d+(?:\.\d+)?)\s*dB?""")
-    // Filter: ON 1.5 dB f 62 Hz   |   Filter: ON 0.0 dB f 25.0 Hz
-    private val graphicRe = Regex(
-        """(?i)filter\s*:\s*ON\s+(-?\d+(?:\.\d+)?)\s*dB\s+f\s+(\d+(?:\.\d+)?)\s*Hz"""
-    )
-    // Filter: ON PK Fc 50 Hz Gain -2.00 dB Q 0.70
+
+    // GraphicEQ: 20 5.70; 25 5.45; …
+    private val graphicEqHeaderRe = Regex("""(?i)GraphicEQ\s*:""")
+
+    // Filter 1: ON PK Fc 31 Hz Gain 6.3 dB Q 1.41
+    // Filter: ON PK Fc 50 Hz Gain -2.0 dB Q 0.70
     private val parametricRe = Regex(
-        """(?i)filter\s*:\s*ON\s+\w+\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+(-?\d+(?:\.\d+)?)\s*dB"""
+        """(?i)Filter\s*(?:\d+)?\s*:\s*ON\s+\w+\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+(-?\d+(?:\.\d+)?)\s*dB"""
     )
+
+    // Legacy: Filter: ON 1.5 dB f 62 Hz
+    private val legacyGraphicRe = Regex(
+        """(?i)Filter\s*(?:\d+)?\s*:\s*ON\s+(-?\d+(?:\.\d+)?)\s*dB\s+f\s+(\d+(?:\.\d+)?)\s*Hz"""
+    )
+
     // "31: 0.5" / "31 0.5" / "31,0.5"
     private val plainRe = Regex("""^\s*(\d+(?:\.\d+)?)\s*[:\t, ]\s*(-?\d+(?:\.\d+)?)\s*$""")
+
+    // freq + gain pairs inside a GraphicEQ body
+    private val pairRe = Regex("""(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)""")
+
+    // ── Tuneq bundle ────────────────────────────────────────────
+
+    fun parseTuneqBundle(raw: String): List<Preset>? = runCatching {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return null
+
+        val json = PresetCodec.json
+        val root = json.parseToJsonElement(trimmed)
+        val elements = when (root) {
+            is kotlinx.serialization.json.JsonArray -> root.toList()
+            is kotlinx.serialization.json.JsonObject -> {
+                val list = root["presets"] as? kotlinx.serialization.json.JsonArray
+                when {
+                    list != null -> list.toList()
+                    root["state"] != null -> listOf(root)
+                    else -> return null
+                }
+            }
+            else -> return null
+        }
+
+        val presets = elements.mapNotNull { el ->
+            val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            if (o["name"] == null || o["state"] == null) return@mapNotNull null
+            runCatching { json.decodeFromJsonElement(Preset.serializer(), o) }.getOrNull()
+        }
+        presets.ifEmpty { null }
+    }.getOrNull()
+
+    fun toAutoEqText(state: EqState): String = buildString {
+        append("Preamp: %.1f dB\n".format(state.preampMb / 100.0))
+        state.bands.forEach { b ->
+            append("Filter 1: ON PK Fc %d Hz Gain %.1f dB Q 1.41\n"
+                .format(b.frequencyHz, b.gainMb / 100.0))
+        }
+    }
+
+    // ── Main entry ──────────────────────────────────────────────
 
     fun parse(text: String, fallbackName: String = "Imported"): Result? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
 
-        // 4) JSON
+        // 1) Tuneq export bundle
+        parseTuneqBundle(trimmed)?.firstOrNull()?.let {
+            return Result(it.name, it.state)
+        }
+
+        // 2) JSON filters object / array
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             parseJson(trimmed, fallbackName)?.let { return it }
         }
 
-        var preampDb = 0.0
-        preampRe.find(trimmed)?.groupValues?.get(1)?.toDoubleOrNull()?.let { preampDb = it }
+        val preampDb = preampRe.find(trimmed)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
 
-        // 2) parametric first (more specific), else 1) graphic, else 3) plain
-        val fromParam = mutableListOf<Pair<Double, Double>>() // hz → dB
-        parametricRe.findAll(trimmed).forEach { m ->
-            val hz = m.groupValues[1].toDoubleOrNull() ?: return@forEach
-            val db = m.groupValues[2].toDoubleOrNull() ?: return@forEach
-            fromParam += hz to db
-        }
+        // 3) GraphicEQ: 20 x; 25 y; …
+        val fromGraphicEq = parseGraphicEqBody(trimmed)
 
-        val fromGraphic = mutableListOf<Pair<Double, Double>>()
-        graphicRe.findAll(trimmed).forEach { m ->
-            val db = m.groupValues[1].toDoubleOrNull() ?: return@forEach
-            val hz = m.groupValues[2].toDoubleOrNull() ?: return@forEach
-            fromGraphic += hz to db
-        }
+        // 4) Parametric Filter N: ON TYPE Fc …
+        val fromParam = parametricRe.findAll(trimmed).mapNotNull { m ->
+            val hz = m.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
+            val db = m.groupValues[2].toDoubleOrNull() ?: return@mapNotNull null
+            hz to db
+        }.toMutableList()
 
+        // 5) Legacy Filter: ON x dB f y Hz
+        val fromLegacy = legacyGraphicRe.findAll(trimmed).mapNotNull { m ->
+            val db = m.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
+            val hz = m.groupValues[2].toDoubleOrNull() ?: return@mapNotNull null
+            hz to db
+        }.toMutableList()
+
+        // 6) Plain freq:gain lines
         val fromPlain = mutableListOf<Pair<Double, Double>>()
         trimmed.lineSequence().forEach { line ->
-            // skip AutoEQ headers / comments
-            if (line.startsWith("Filter") || line.startsWith("Preamp") ||
-                line.startsWith("#") || line.startsWith("AutoEQ") ||
-                line.startsWith("Version") || line.startsWith("Reference")
+            val t = line.trim()
+            if (t.startsWith("Filter") || t.startsWith("Preamp") ||
+                t.startsWith("GraphicEQ", ignoreCase = true) ||
+                t.startsWith("#") || t.startsWith("AutoEQ") ||
+                t.startsWith("Version") || t.startsWith("Reference") ||
+                t.startsWith("Device") || t.startsWith("Include")
             ) return@forEach
-            plainRe.find(line)?.let { m ->
+            plainRe.find(t)?.let { m ->
                 val hz = m.groupValues[1].toDoubleOrNull() ?: return@forEach
                 val db = m.groupValues[2].toDoubleOrNull() ?: return@forEach
                 if (hz in 10.0..25000.0) fromPlain += hz to db
@@ -90,33 +135,61 @@ object PresetImport {
         }
 
         val filters = when {
-            fromGraphic.isNotEmpty() -> fromGraphic
+            fromGraphicEq.isNotEmpty() -> fromGraphicEq
             fromParam.isNotEmpty() -> fromParam
+            fromLegacy.isNotEmpty() -> fromLegacy
             fromPlain.isNotEmpty() -> fromPlain
             else -> return null
         }
 
         val name = trimmed.lineSequence()
-            .firstOrNull { it.startsWith("Note:") || it.startsWith("name:") || it.startsWith("Name:") }
+            .map { it.trim() }
+            .firstOrNull {
+                it.startsWith("Note:", ignoreCase = true) ||
+                    it.startsWith("name:", ignoreCase = true)
+            }
             ?.substringAfter(':')
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: fallbackName
+            ?: fallbackName.removeSuffix(".txt").removeSuffix(".json")
+                .removeSuffix(".pa-eq-preset")
+                .ifBlank { "Imported" }
 
         return Result(name, buildState(filters, preampDb))
     }
 
+    /**
+     * Body after `GraphicEQ:` — semicolon (or newline) separated `freq gain` pairs.
+     * Stops at Filter / Preamp / next section headers.
+     */
+    private fun parseGraphicEqBody(text: String): List<Pair<Double, Double>> {
+        val header = graphicEqHeaderRe.find(text) ?: return emptyList()
+        val start = header.range.last + 1
+        var end = text.length
+        for (kw in listOf("Filter", "Preamp", "Note:", "Device:", "Include:")) {
+            val i = text.indexOf(kw, start, ignoreCase = true)
+            if (i >= 0 && i < end) end = i
+        }
+        val body = text.substring(start, end)
+        return pairRe.findAll(body).mapNotNull { m ->
+            val hz = m.groupValues[1].toDoubleOrNull() ?: return@mapNotNull null
+            val db = m.groupValues[2].toDoubleOrNull() ?: return@mapNotNull null
+            if (hz in 10.0..25000.0) hz to db else null
+        }.toList()
+    }
+
     private fun parseJson(raw: String, fallbackName: String): Result? = runCatching {
         val json = PresetCodec.json
-        // {"name": "...", "preampDb": -6.2, "filters": [{"hz":..,"db":..} or {"frequencyHz":..,"gainDb":..}]}
         val root = json.parseToJsonElement(raw)
         val obj = root as? kotlinx.serialization.json.JsonObject ?: return null
 
         val name = obj["name"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
             ?: fallbackName
-        val preampDb = obj["preampDb"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() }
-            ?: obj["preamp"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull() }
-            ?: 0.0
+        val preampDb = obj["preampDb"]?.let {
+            (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+        } ?: obj["preamp"]?.let {
+            (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+        } ?: 0.0
 
         val arr = obj["filters"] as? kotlinx.serialization.json.JsonArray
             ?: obj["bands"] as? kotlinx.serialization.json.JsonArray
@@ -129,7 +202,6 @@ object PresetImport {
             }
             val hz = num("hz", "frequencyHz", "freq", "f") ?: return@mapNotNull null
             val db = num("db", "gainDb", "gain", "g") ?: return@mapNotNull null
-            // gainMb in our own export?
             val mb = num("gainMb")
             hz to (mb?.let { it / 100.0 } ?: db)
         }
@@ -139,7 +211,6 @@ object PresetImport {
 
     /** Map (Hz, dB) filters onto the closest built-in band layout. */
     fun buildState(filters: List<Pair<Double, Double>>, preampDb: Double): EqState {
-        // Prefer an exact (or near-exact) band-count match on frequencies
         val exact = BandCount.entries.firstOrNull { bc ->
             val freqs = Frequencies.forCount(bc)
             filters.size == freqs.size &&
@@ -156,7 +227,6 @@ object PresetImport {
         val freqs = Frequencies.forCount(count)
         val gainsMb = IntArray(freqs.size)
 
-        // If counts match, map sorted→sorted (AutoEQ order). Else nearest-frequency.
         if (filters.size == freqs.size) {
             val sortedF = filters.sortedBy { it.first }
             val order = freqs.withIndex().sortedBy { it.value }
@@ -167,7 +237,6 @@ object PresetImport {
         } else {
             for ((hz, db) in filters) {
                 val idx = freqs.indices.minBy { abs(freqs[it] - hz) }
-                // stronger filter wins if two map to the same band
                 val mb = (db * 100.0).roundToInt().coerceIn(EqBand.MIN_MB, EqBand.MAX_MB)
                 if (abs(mb) >= abs(gainsMb[idx])) gainsMb[idx] = mb
             }

@@ -135,6 +135,26 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importPresetText(displayName: String, text: String): Boolean {
+        // 1) Tuneq export bundle (round-trip — may contain many presets)
+        val bundle = PresetImport.parseTuneqBundle(text)
+        if (!bundle.isNullOrEmpty()) {
+            val ts = System.currentTimeMillis()
+            val added = bundle.mapIndexed { i, p ->
+                // Always new ids so re-import never collides
+                p.copy(id = "imp_${ts}_$i", builtin = false)
+            }
+            _presets.update { list -> list + added }
+            persistPresets()
+            val first = added.first()
+            _bandCount.value = first.state.bandCount
+            updateConfig { it.copy(eq = first.state, presetId = first.id) }
+            _importMessage.value =
+                if (added.size == 1) "Imported “${first.name}”"
+                else "Imported ${added.size} presets"
+            return true
+        }
+
+        // 2) Single third-party format (AutoEQ / Poweramp / plain)
         val result = PresetImport.parse(text, fallbackName = displayName.ifBlank { "Imported" })
         if (result == null) {
             _importMessage.value = "Unrecognized preset format"
@@ -158,10 +178,18 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         _importMessage.value = message
     }
 
-    fun exportPresetsJson(): String = kotlinx.serialization.json.Json.encodeToString(
+    /** Tuneq JSON bundle — re-importable via Import (round-trip). */
+    fun exportPresetsJson(): String = kotlinx.serialization.json.Json {
+        prettyPrint = true
+        encodeDefaults = true
+    }.encodeToString(
         kotlinx.serialization.builtins.ListSerializer(Preset.serializer()),
         _presets.value,
     )
+
+    /** Current EQ as AutoEQ / Poweramp `.txt` (Import accepts this too). */
+    fun exportCurrentAutoEqText(): String =
+        PresetImport.toAutoEqText(_config.value.eq)
 
     fun resetAll() {
         updateConfig { EngineConfig() }

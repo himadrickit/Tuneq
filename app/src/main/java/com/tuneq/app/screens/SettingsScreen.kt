@@ -92,6 +92,22 @@ fun SettingsScreen(vm: TuneqViewModel) {
         }
     }
 
+    // Current EQ → AutoEQ .txt (Poweramp / AutoEQ compatible)
+    val exportTxtLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val txt = vm.exportCurrentAutoEqText()
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(txt.toByteArray(Charsets.UTF_8))
+            } ?: error("Could not open output")
+            vm.reportImportError("Exported current EQ as AutoEQ .txt")
+        }.onFailure { e ->
+            vm.reportImportError(e.message ?: "Export failed")
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(stringResource(R.string.settings)) },
@@ -156,23 +172,39 @@ fun SettingsScreen(vm: TuneqViewModel) {
                 )
             }
 
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
 
             // ── Presets ──────────────────────────────────────────
             SectionTitle("Presets")
             ActionRow(
                 title = "Import preset",
-                subtitle = "Poweramp / AutoEQ (.txt, .pa-eq-preset, .json)",
+                subtitle = "Tuneq JSON · Poweramp / AutoEQ (.txt, .json, .pa-eq-preset)",
             ) {
                 importLauncher.launch(arrayOf("*/*"))
             }
             ActionRow(
                 title = "Export all presets",
-                subtitle = "Save every preset (built-in + custom) as JSON",
+                subtitle = "Tuneq JSON bundle — re-import restores everything",
             ) {
-                exportLauncher.launch("tuneq-presets.json")
+                val ver = runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                }.getOrNull() ?: "Delta"
+                exportLauncher.launch("tuneq-presets-$ver.json")
+            }
+            ActionRow(
+                title = "Export current as AutoEQ",
+                subtitle = "Plain .txt — import into Poweramp / AutoEQ",
+            ) {
+                val ver = runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                }.getOrNull() ?: "Delta"
+                exportTxtLauncher.launch("tuneq-eq-$ver.txt")
             }
             importMessage?.let { msg ->
+                LaunchedEffect(msg) {
+                    kotlinx.coroutines.delay(4_000)
+                    vm.clearImportMessage()
+                }
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.labelMedium,
@@ -181,7 +213,7 @@ fun SettingsScreen(vm: TuneqViewModel) {
                     } else {
                         MaterialTheme.colorScheme.error
                     },
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
 
@@ -238,8 +270,8 @@ fun SettingsScreen(vm: TuneqViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .noRippleClickable { vm.setNotifPreset(p.id, !checked) }
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .noRippleClickable { vm.setNotifPreset(p.id, !checked) }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -377,7 +409,7 @@ private fun SectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     )
 }
 
@@ -414,7 +446,7 @@ private fun SettingToggle(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -435,9 +467,10 @@ private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .noRippleClickable(onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(2.dp))
         Text(
             subtitle,
             style = MaterialTheme.typography.bodySmall,
