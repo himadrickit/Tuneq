@@ -70,7 +70,9 @@ fun SettingsScreen(vm: TuneqViewModel) {
             val text = context.contentResolver.openInputStream(uri)?.use {
                 it.readBytes().decodeToString()
             } ?: error("empty stream")
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "Imported"
+            val name = queryDisplayName(context, uri)
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "Imported"
             vm.importPresetText(name, text)
         }.onFailure { e ->
             vm.reportImportError(e.message ?: "Could not read file")
@@ -394,6 +396,19 @@ fun SettingsScreen(vm: TuneqViewModel) {
         }
     }
 }
+
+/** Real filename from the document provider (not the opaque URI segment). */
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? =
+    runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null, null, null,
+        )?.use { c ->
+            val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (i >= 0 && c.moveToFirst()) c.getString(i) else null
+        }
+    }.getOrNull()
 
 /** Top community preset sources — open in the default browser. */
 private val PresetRepos = listOf(

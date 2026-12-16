@@ -82,6 +82,37 @@ object PresetImport {
         }
     }
 
+    /**
+     * Turns a URI / filename / Note: value into a readable preset name.
+     * Strips content-URI paths (`primary:Download/…`), compound extensions
+     * (`.pa-eq-preset`, `.txt`, `.json`), and leftover punctuation.
+     */
+    fun cleanDisplayName(raw: String): String {
+        var n = raw.trim()
+        if (n.isEmpty()) return "Imported"
+        // Content URI style only: "primary:Download/Name.txt" → "Name.txt"
+        if (n.contains("://") || (n.contains(':') && (n.contains('/') || n.contains('\\')))) {
+            n = n.substringAfterLast(':')
+        }
+        n = n.substringAfterLast('/').substringAfterLast('\\').ifBlank { n }
+        // Compound / known extensions (longest first)
+        val lower = n.lowercase()
+        val exts = listOf(".pa-eq-preset", ".txt", ".json", ".xml", ".eq", ".cfg")
+        for (ext in exts) {
+            if (lower.endsWith(ext) && n.length > ext.length) {
+                n = n.dropLast(ext.length)
+                break
+            }
+        }
+        // Underscores / dashes → space; collapse whitespace; trim punctuation
+        n = n.replace(Regex("""[_\-\u2013\u2014]+"""), " ")
+        n = n.replace(Regex("""\s+"""), " ").trim()
+        n = n.trim(' ', '.', ',', ';', '_', '-')
+        if (n.isEmpty()) return "Imported"
+        // Soft cap so notification / list rows don't wrap forever
+        return n.take(48).trim()
+    }
+
     // ── Main entry ──────────────────────────────────────────────
 
     fun parse(text: String, fallbackName: String = "Imported"): Result? {
@@ -151,9 +182,8 @@ object PresetImport {
             ?.substringAfter(':')
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?: fallbackName.removeSuffix(".txt").removeSuffix(".json")
-                .removeSuffix(".pa-eq-preset")
-                .ifBlank { "Imported" }
+            ?.let { cleanDisplayName(it) }
+            ?: cleanDisplayName(fallbackName)
 
         return Result(name, buildState(filters, preampDb))
     }

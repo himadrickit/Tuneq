@@ -140,8 +140,12 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         if (!bundle.isNullOrEmpty()) {
             val ts = System.currentTimeMillis()
             val added = bundle.mapIndexed { i, p ->
-                // Always new ids so re-import never collides
-                p.copy(id = "imp_${ts}_$i", builtin = false)
+                // Always new ids so re-import never collides; clean + unique names
+                p.copy(
+                    id = "imp_${ts}_$i",
+                    name = uniquePresetName(PresetImport.cleanDisplayName(p.name)),
+                    builtin = false,
+                )
             }
             _presets.update { list -> list + added }
             persistPresets()
@@ -155,19 +159,31 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         // 2) Single third-party format (AutoEQ / Poweramp / plain)
-        val result = PresetImport.parse(text, fallbackName = displayName.ifBlank { "Imported" })
+        val fallback = PresetImport.cleanDisplayName(displayName)
+        val result = PresetImport.parse(text, fallbackName = fallback)
         if (result == null) {
             _importMessage.value = "Unrecognized preset format"
             return false
         }
+        val name = uniquePresetName(result.name)
         val id = "imported_${System.currentTimeMillis()}"
-        val preset = Preset(id = id, name = result.name, state = result.state, builtin = false)
+        val preset = Preset(id = id, name = name, state = result.state, builtin = false)
         _presets.update { list -> list + preset }
         persistPresets()
         _bandCount.value = result.state.bandCount
         updateConfig { it.copy(eq = result.state, presetId = id) }
-        _importMessage.value = "Imported “${result.name}”"
+        _importMessage.value = "Imported “$name”"
         return true
+    }
+
+    /** Avoids "Flat", "Flat", … — appends (2), (3)… when the name is taken. */
+    private fun uniquePresetName(base: String): String {
+        val taken = _presets.value.map { it.name.lowercase() }.toHashSet()
+        val root = base.ifBlank { "Imported" }
+        if (root.lowercase() !in taken) return root
+        var i = 2
+        while ("$root ($i)".lowercase() in taken) i++
+        return "$root ($i)"
     }
 
     fun clearImportMessage() {
