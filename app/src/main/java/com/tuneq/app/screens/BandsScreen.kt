@@ -8,6 +8,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,12 +32,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -47,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,6 +59,7 @@ import com.tuneq.app.TuneqViewModel
 import com.tuneq.app.ui.components.EqCurve
 import com.tuneq.app.ui.components.VerticalSliderFader
 import com.tuneq.eq.BandCount
+import com.tuneq.eq.Preset
 import com.tuneq.app.ui.components.noRippleClickable
 
 /**
@@ -71,6 +76,12 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
     var presetQuery by remember { mutableStateOf("") }
     val currentName = presets.firstOrNull { it.id == config.presetId }?.name ?: "Custom"
     val listState = rememberLazyListState()
+
+    // Save-with-name dialog (non-null = open, holds default name)
+    var saveNameDraft by remember { mutableStateOf<String?>(null) }
+    // Rename dialog (non-null = open)
+    var renameTarget by remember { mutableStateOf<Preset?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
 
     fun closeSheet() {
         menuOpen = false
@@ -374,9 +385,19 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                                             else Color.Transparent,
                                             RoundedCornerShape(16.dp),
                                         )
-                                        .noRippleClickable {
-                                            vm.applyPreset(p)
-                                            closeSheet()
+                                        .pointerInput(p) {
+                                            detectTapGestures(
+                                                onTap = {
+                                                    vm.applyPreset(p)
+                                                    closeSheet()
+                                                },
+                                                onLongPress = {
+                                                    if (!p.builtin) {
+                                                        renameTarget = p
+                                                        renameDraft = p.name
+                                                    }
+                                                },
+                                            )
                                         }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 ) {
@@ -394,7 +415,10 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                                             modifier = Modifier.weight(1f),
                                         )
                                         Text(
-                                            text = "${p.state.bandCount.value} band",
+                                            text = buildString {
+                                                append("${p.state.bandCount.value} band")
+                                                if (!p.builtin) append(" · hold to rename")
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -427,16 +451,14 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                                             RoundedCornerShape(16.dp),
                                         )
                                         .noRippleClickable {
-                                            vm.saveCustomPreset(
-                                                "Custom ${presets.count { !it.builtin } + 1}",
-                                            )
-                                            closeSheet()
+                                            saveNameDraft =
+                                                "Custom ${presets.count { !it.builtin } + 1}"
                                         }
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        "Save current as preset",
+                                        "Save current as preset…",
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.SemiBold,
                                         style = MaterialTheme.typography.bodyMedium,
@@ -448,6 +470,67 @@ fun BandsScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
                     }
                 }
             }
+        }
+
+        // ── Save-as-name dialog ─────────────────────────────────────────
+        saveNameDraft?.let { draft ->
+            var text by remember(draft) { mutableStateOf(draft) }
+            AlertDialog(
+                onDismissRequest = { saveNameDraft = null },
+                title = { Text("Save preset") },
+                text = {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        label = { Text("Preset name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val name = text.trim().ifBlank {
+                                "Custom ${presets.count { !it.builtin } + 1}"
+                            }
+                            vm.saveCustomPreset(name)
+                            saveNameDraft = null
+                            closeSheet()
+                        },
+                    ) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { saveNameDraft = null }) { Text("Cancel") }
+                },
+            )
+        }
+
+        // ── Rename dialog (long-press a custom preset) ──────────────────
+        renameTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { renameTarget = null },
+                title = { Text("Rename preset") },
+                text = {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            vm.renamePreset(target.id, renameDraft)
+                            renameTarget = null
+                        },
+                    ) { Text("Rename") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+                },
+            )
         }
     }
 }

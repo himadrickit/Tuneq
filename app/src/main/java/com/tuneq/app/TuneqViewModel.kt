@@ -134,6 +134,25 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Rename a custom preset (builtins stay fixed). */
+    fun renamePreset(id: String, newName: String): Boolean {
+        val cleaned = PresetImport.cleanDisplayName(newName)
+        if (cleaned.isBlank()) return false
+        val target = _presets.value.firstOrNull { it.id == id } ?: return false
+        if (target.builtin) return false
+        // Allow keeping the same name; block only true collisions with others
+        val taken = _presets.value.any { it.id != id && it.name.equals(cleaned, ignoreCase = true) }
+        val finalName = if (taken) uniquePresetName(cleaned) else cleaned
+        _presets.update { list ->
+            list.map { if (it.id == id) it.copy(name = finalName) else it }
+        }
+        persistPresets()
+        runCatching {
+            com.tuneq.app.service.EqForegroundService.refresh(getApplication())
+        }
+        return true
+    }
+
     fun importPresetText(displayName: String, text: String): Boolean {
         // 1) Tuneq export bundle (round-trip — may contain many presets)
         val bundle = PresetImport.parseTuneqBundle(text)
@@ -158,7 +177,30 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
             return true
         }
 
-        // 2) Single third-party format (AutoEQ / Poweramp / plain)
+        // 2) Multi-preset JSON (Poweramp PEQ / .peq-settings arrays)
+        val multi = PresetImport.parseJsonPresets(text, fallbackName = PresetImport.cleanDisplayName(displayName))
+        if (!multi.isNullOrEmpty()) {
+            val ts = System.currentTimeMillis()
+            val added = multi.mapIndexed { i, r ->
+                Preset(
+                    id = "imp_${ts}_$i",
+                    name = uniquePresetName(PresetImport.cleanDisplayName(r.name)),
+                    state = r.state,
+                    builtin = false,
+                )
+            }
+            _presets.update { list -> list + added }
+            persistPresets()
+            val first = added.first()
+            _bandCount.value = first.state.bandCount
+            updateConfig { it.copy(eq = first.state, presetId = first.id) }
+            _importMessage.value =
+                if (added.size == 1) "Imported “${first.name}”"
+                else "Imported ${added.size} presets"
+            return true
+        }
+
+        // 3) Single third-party format (AutoEQ / Poweramp / plain)
         val fallback = PresetImport.cleanDisplayName(displayName)
         val result = PresetImport.parse(text, fallbackName = fallback)
         if (result == null) {
@@ -308,8 +350,10 @@ class TuneqViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun loadThemeMode(): ThemeMode =
-        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, ThemeMode.DYNAMIC.name)!!) }
-            .getOrDefault(ThemeMode.DYNAMIC)
+        runCatching {
+            val raw = prefs.getString(KEY_THEME, null) ?: return@runCatching ThemeMode.DYNAMIC
+            ThemeMode.valueOf(raw)
+        }.getOrDefault(ThemeMode.DYNAMIC)
 
     private fun loadNotifPresetIds(): List<String> =
         runCatching {

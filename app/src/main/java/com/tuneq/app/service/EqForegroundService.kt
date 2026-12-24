@@ -34,7 +34,17 @@ class EqForegroundService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification(this))
+        // Never crash the process if the system refuses the FGS notification
+        // (OEM battery killers / missing POST_NOTIFICATIONS on some ROMs).
+        runCatching {
+            startForeground(NOTIFICATION_ID, buildNotification(this))
+        }.onFailure {
+            // Fallback: still try a plain notify; if that fails we stay alive quietly
+            runCatching {
+                NotificationManagerCompat.from(this)
+                    .notify(NOTIFICATION_ID, buildNotification(this))
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

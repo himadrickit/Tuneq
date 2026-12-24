@@ -97,7 +97,16 @@ object PresetImport {
         n = n.substringAfterLast('/').substringAfterLast('\\').ifBlank { n }
         // Compound / known extensions (longest first)
         val lower = n.lowercase()
-        val exts = listOf(".pa-eq-preset", ".txt", ".json", ".xml", ".eq", ".cfg")
+        val exts = listOf(
+            ".pa-eq-preset",
+            ".peq-settings",
+            ".poweramp-settings",
+            ".txt",
+            ".json",
+            ".xml",
+            ".eq",
+            ".cfg",
+        )
         for (ext in exts) {
             if (lower.endsWith(ext) && n.length > ext.length) {
                 n = n.dropLast(ext.length)
@@ -124,9 +133,10 @@ object PresetImport {
             return Result(it.name, it.state)
         }
 
-        // 2) JSON filters object / array
+        // 2) JSON — single PEQ object first, then multi-preset arrays
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             parseJson(trimmed, fallbackName)?.let { return it }
+            parseJsonPresets(trimmed, fallbackName)?.firstOrNull()?.let { return it }
         }
 
         val preampDb = preampRe.find(trimmed)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
@@ -208,18 +218,61 @@ object PresetImport {
         }.toList()
     }
 
-    private fun parseJson(raw: String, fallbackName: String): Result? = runCatching {
-        val json = PresetCodec.json
-        val root = json.parseToJsonElement(raw)
-        val obj = root as? kotlinx.serialization.json.JsonObject ?: return null
+    private fun parseJson(raw: String, fallbackName: String): Result? {
+        val obj = runCatching { PresetCodec.json.parseToJsonElement(raw) }.getOrNull()
+            as? kotlinx.serialization.json.JsonObject ?: return null
+        return parseJsonObjectElement(obj, fallbackName)
+    }
 
+    /**
+     * Poweramp Equalizer **PEQ** JSON — one object or an array of them
+     * (`.peq-settings` / long-press export). Shape:
+     * `{ "name": "…", "preamp": -6.5, "parametric": true,
+     *    "bands": [{ "type": 3, "frequency": 31, "q": 1.41, "gain": 6.3 }] }`
+     * Also accepts `{presets:[…]}` wrappers and Tuneq-style `filters`.
+     */
+    fun parseJsonPresets(raw: String, fallbackName: String): List<Result>? = runCatching {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
+
+        val root = PresetCodec.json.parseToJsonElement(trimmed)
+        val elements: List<kotlinx.serialization.json.JsonElement> = when (root) {
+            is kotlinx.serialization.json.JsonArray -> root.toList()
+            is kotlinx.serialization.json.JsonObject -> {
+                val list = root["presets"] as? kotlinx.serialization.json.JsonArray
+                when {
+                    list != null -> list.toList()
+                    // Skip Tuneq bundles (handled earlier — they have "state")
+                    root["state"] != null -> return null
+                    else -> listOf(root)
+                }
+            }
+            else -> return null
+        }
+
+        elements.mapNotNull { el ->
+            val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+            parseJsonObjectElement(o, fallbackName)
+        }.ifEmpty { null }
+    }.getOrNull()
+
+    /** Single PEQ / AutoEQ-JSON object → [Result] (name + graphic-mapped state). */
+    private fun parseJsonObjectElement(
+        obj: kotlinx.serialization.json.JsonObject,
+        fallbackName: String,
+    ): Result? {
         val name = obj["name"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+            ?.takeIf { it.isNotBlank() }
             ?: fallbackName
-        val preampDb = obj["preampDb"]?.let {
-            (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
-        } ?: obj["preamp"]?.let {
-            (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
-        } ?: 0.0
+
+        fun primitiveDouble(vararg keys: String): Double? = keys.firstNotNullOfOrNull { k ->
+            when (val v = obj[k]) {
+                is kotlinx.serialization.json.JsonPrimitive -> v.content.toDoubleOrNull()
+                else -> null
+            }
+        }
+        val preampDb = primitiveDouble("preampDb", "preamp", "preamp_db") ?: 0.0
 
         val arr = obj["filters"] as? kotlinx.serialization.json.JsonArray
             ?: obj["bands"] as? kotlinx.serialization.json.JsonArray
@@ -230,14 +283,15 @@ object PresetImport {
             fun num(vararg keys: String): Double? = keys.firstNotNullOfOrNull { k ->
                 (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
             }
-            val hz = num("hz", "frequencyHz", "freq", "f") ?: return@mapNotNull null
+            val hz = num("hz", "frequencyHz", "frequency", "freq", "f") ?: return@mapNotNull null
             val db = num("db", "gainDb", "gain", "g") ?: return@mapNotNull null
             val mb = num("gainMb")
+            if (hz !in 10.0..25000.0) return@mapNotNull null
             hz to (mb?.let { it / 100.0 } ?: db)
         }
         if (filters.isEmpty()) return null
-        Result(name, buildState(filters, preampDb))
-    }.getOrNull()
+        return Result(cleanDisplayName(name), buildState(filters, preampDb))
+    }
 
     /** Map (Hz, dB) filters onto the closest built-in band layout. */
     fun buildState(filters: List<Pair<Double, Double>>, preampDb: Double): EqState {

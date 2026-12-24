@@ -106,18 +106,25 @@ fun ToneScreen(vm: TuneqViewModel, onOpenSettings: () -> Unit) {
     LaunchedEffect(permGranted) {
         if (!permGranted) return@LaunchedEffect
         val src = VisualizerSource(context = context)
-        var tries = 0
-        while (tries < 4 && !src.available) {
-            src.start()
-            if (!src.available) {
-                tries++
-                delay(350)
+        // ALWAYS release the native Visualizer when this tab leaves composition —
+        // leaking one per visit eventually crashes the process.
+        try {
+            var tries = 0
+            while (tries < 4 && !src.available) {
+                src.start()
+                if (!src.available) {
+                    tries++
+                    delay(350)
+                }
             }
-        }
-        live = src.available
-        while (true) {
-            if (src.available) spectrum = src.snapshot() ?: spectrum
-            delay(if (src.available) 33L else 300L)
+            live = src.available
+            while (true) {
+                if (src.available) spectrum = src.snapshot() ?: spectrum
+                delay(if (src.available) 33L else 300L)
+            }
+        } finally {
+            src.stop()
+            live = false
         }
     }
 

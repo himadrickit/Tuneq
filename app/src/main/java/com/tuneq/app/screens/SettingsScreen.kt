@@ -353,15 +353,18 @@ fun SettingsScreen(vm: TuneqViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
-                updateFound != null -> ActionRow(
-                    title = "Update available — ${updateFound!!.version}",
-                    subtitle = "Installs over this version · no uninstall needed",
-                ) {
-                    val url = updateFound!!.apkUrl ?: updateFound!!.pageUrl
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(url)),
-                        )
+                updateFound != null -> {
+                    val found = updateFound!!
+                    ActionRow(
+                        title = "Update available — ${found.version}",
+                        subtitle = "Installs over this version · no uninstall needed",
+                    ) {
+                        val url = found.apkUrl ?: found.pageUrl
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                            )
+                        }
                     }
                 }
                 updateError -> ActionRow(
